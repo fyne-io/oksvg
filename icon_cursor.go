@@ -23,6 +23,7 @@ type IconCursor struct {
 	grad                                                 *rasterx.Gradient
 	inTitleText, inDescText, inGrad, inDefs, inDefsStyle bool
 	currentDef                                           []definition
+	missedGrads                                          []string // referenced before being defined
 }
 
 // ReadGradURL reads an SVG format gradient url
@@ -37,6 +38,8 @@ func (c *IconCursor) ReadGradURL(v string, defaultColor any) (grad rasterx.Gradi
 			g, ok = c.icon.Grads[urlStr[1:]]
 			if ok {
 				grad = localizeGradIfStopClrNil(g, defaultColor)
+			} else {
+				c.missedGrads = append(c.missedGrads, urlStr[1:])
 			}
 		}
 	}
