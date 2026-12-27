@@ -28,13 +28,40 @@ import (
 // if it does not handle an element found in the icon file. Ignore warnings is
 // the default if no ErrorMode value is provided.
 func ReadIconStream(stream io.Reader, errMode ...ErrorMode) (*SvgIcon, error) {
-	icon := &SvgIcon{Defs: make(map[string][]definition), Grads: make(map[string]*rasterx.Gradient), Transform: rasterx.Identity}
+	data, err := io.ReadAll(stream)
+	if err != nil {
+		return nil, err
+	}
+
+	icon, missed, err := readIcon(data, nil, errMode...)
+	if err != nil {
+		return icon, err
+	}
+
+	// Resolve gradients that are defined after usage.
+	for _, id := range missed {
+		if _, ok := icon.Grads[id]; ok {
+			icon, _, err = readIcon(data, icon.Grads, errMode...)
+			break
+		}
+	}
+	return icon, err
+}
+
+// readIcon parses the icon data, using any gradients passed to resolve references
+// that appear before their definition. It returns the IDs of gradient references
+// that could not be resolved at the point they were read.
+func readIcon(data []byte, grads map[string]*rasterx.Gradient, errMode ...ErrorMode) (*SvgIcon, []string, error) {
+	if grads == nil {
+		grads = make(map[string]*rasterx.Gradient)
+	}
+	icon := &SvgIcon{Defs: make(map[string][]definition), Grads: grads, Transform: rasterx.Identity}
 	cursor := &IconCursor{StyleStack: []PathStyle{DefaultStyle}, icon: icon}
 	if len(errMode) > 0 {
 		cursor.ErrorMode = errMode[0]
 	}
 	classInfo := ""
-	decoder := xml.NewDecoder(stream)
+	decoder := xml.NewDecoder(bytes.NewReader(data))
 	decoder.CharsetReader = charset.NewReaderLabel
 	for {
 		t, err := decoder.Token()
@@ -42,7 +69,7 @@ func ReadIconStream(stream io.Reader, errMode ...ErrorMode) (*SvgIcon, error) {
 			if err == io.EOF {
 				break
 			}
-			return icon, err
+			return icon, cursor.missedGrads, err
 		}
 		// Inspect the type of the XML token
 		switch se := t.(type) {
@@ -51,11 +78,11 @@ func ReadIconStream(stream io.Reader, errMode ...ErrorMode) (*SvgIcon, error) {
 			// and places it on top of the styleStack
 			err = cursor.PushStyle(se.Attr)
 			if err != nil {
-				return icon, err
+				return icon, cursor.missedGrads, err
 			}
 			err = cursor.readStartElement(se)
 			if err != nil {
-				return icon, err
+				return icon, cursor.missedGrads, err
 			}
 			if se.Name.Local == "style" && cursor.inDefs {
 				cursor.inDefsStyle = true
@@ -86,7 +113,7 @@ func ReadIconStream(stream io.Reader, errMode ...ErrorMode) (*SvgIcon, error) {
 				if cursor.inDefsStyle {
 					icon.classes, err = parseClasses(classInfo)
 					if err != nil {
-						return icon, err
+						return icon, cursor.missedGrads, err
 					}
 					cursor.inDefsStyle = false
 				}
@@ -103,7 +130,7 @@ func ReadIconStream(stream io.Reader, errMode ...ErrorMode) (*SvgIcon, error) {
 			}
 		}
 	}
-	return icon, nil
+	return icon, cursor.missedGrads, nil
 }
 
 // ReadReplacingCurrentColor replaces currentColor value with specified value and loads SvgIcon as ReadIconStream do.
