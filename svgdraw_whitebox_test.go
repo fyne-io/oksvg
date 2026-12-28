@@ -3,6 +3,7 @@
 package oksvg
 
 import (
+	"image"
 	"strings"
 	"testing"
 
@@ -73,5 +74,32 @@ func TestReadIconStream_GradientDefinedAfterUse(t *testing.T) {
 	}
 	if len(grad.Stops) != 2 {
 		t.Fatalf("expected 2 gradient stops, got %d", len(grad.Stops))
+	}
+}
+
+func TestDraw_StrokeScalesWithTarget(t *testing.T) {
+	const svg = `<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg">
+<path d="M0 5H10" fill="none" stroke="#000000" stroke-width="4"/>
+</svg>`
+
+	icon, err := ReadIconStream(strings.NewReader(svg))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const size = 100
+	icon.SetTarget(0, 0, size, size)
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	scanner := rasterx.NewScannerGV(size, size, img, img.Bounds())
+	icon.Draw(rasterx.NewDasher(size, size, scanner), 1)
+
+	covered := 0
+	for y := 0; y < size; y++ {
+		if img.RGBAAt(size/2, y).A > 0x7f {
+			covered++
+		}
+	}
+	if covered != 40 {
+		t.Error("a stroke 4 wide in a 10 high view should cover 40 of 100 rows, got", covered)
 	}
 }
